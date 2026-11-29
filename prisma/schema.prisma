@@ -191,6 +191,8 @@ model PayrollMonth {
   empId String @map("emp_id")
   month DateTime @db.Date
   status String
+  dailyRate Decimal? @db.Decimal(12, 2) @map("daily_rate")
+  daysWorked Decimal? @db.Decimal(4, 2) @map("days_worked")
   employee Employee @relation(fields: [empId], references: [empId], onDelete: Restrict)
 
   @@id([empId, month])

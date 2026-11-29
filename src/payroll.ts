@@ -14,8 +14,24 @@ const manilaOffset = 8 * 60 * 60 * 1000;
 export const manilaMonthBoundary = (day: Date) => new Date(day.getTime() - manilaOffset);
 export const manilaSalesDate = (timestamp: Date) => new Date(timestamp.getTime() + manilaOffset).toISOString().slice(0, 10);
 
-export function payrollTotals(jobs: { laborCost: Prisma.Decimal }[], deductions: { amount: Prisma.Decimal }[]) {
-  const gross = jobs.reduce((sum, job) => sum.plus(job.laborCost), new Prisma.Decimal(0));
+export function parseDailyPay(value: unknown, nextMonth: Date) {
+  if (value === null) return { dailyRate: null, daysWorked: null };
+  if (typeof value !== 'object' || !value) return undefined;
+  const { dailyRate, daysWorked } = value as Record<string, unknown>;
+  const maxDays = new Date(nextMonth.getTime() - 1).getUTCDate();
+  if (typeof dailyRate !== 'string' || !/^\d{1,10}(\.\d{1,2})?$/.test(dailyRate) || Number(dailyRate) <= 0
+    || typeof daysWorked !== 'string' || !/^\d{1,2}(\.\d{1,2})?$/.test(daysWorked) || Number(daysWorked) > maxDays) return undefined;
+  return { dailyRate: new Prisma.Decimal(dailyRate), daysWorked: new Prisma.Decimal(daysWorked) };
+}
+
+export function payrollTotals(
+  jobs: { laborCost: Prisma.Decimal }[],
+  deductions: { amount: Prisma.Decimal }[],
+  daily?: { dailyRate: Prisma.Decimal | null; daysWorked: Prisma.Decimal | null },
+) {
+  const gross = daily?.dailyRate && daily.daysWorked
+    ? daily.dailyRate.times(daily.daysWorked).toDecimalPlaces(2)
+    : jobs.reduce((sum, job) => sum.plus(job.laborCost), new Prisma.Decimal(0));
   const deduction = deductions.reduce((sum, advance) => sum.plus(advance.amount), new Prisma.Decimal(0));
   return { gross, deduction, net: gross.minus(deduction) };
 }

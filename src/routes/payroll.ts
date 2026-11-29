@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { prisma } from '../db';
-import { manilaMonthBoundary, manilaSalesDate, payrollPeriod, payrollTotals } from '../payroll';
+import { manilaMonthBoundary, manilaSalesDate, parseDailyPay, payrollPeriod, payrollTotals } from '../payroll';
 
 const router = Router();
 const statuses = ['Paid', 'Unpaid', 'Cash Advance'];
@@ -35,10 +35,13 @@ router.get('/', async (req, res) => {
     const employeeAdvances = advances.filter(advance => advance.empId === employee.empId);
     // Each advance belongs to exactly one deduction period, even when that period is reopened.
     const deductions = employeeAdvances.filter(advance => advance.date < month);
+    const record = records.find(item => item.empId === employee.empId);
     return {
       ...employee, jobs, deductions, advances: employeeAdvances.filter(advance => advance.date >= month),
-      status: records.find(record => record.empId === employee.empId)?.status ?? 'Unpaid',
-      ...payrollTotals(jobs, deductions),
+      status: record?.status ?? 'Unpaid',
+      dailyRate: record?.dailyRate ?? null,
+      daysWorked: record?.daysWorked ?? null,
+      ...payrollTotals(jobs, deductions, record),
     };
   }));
 });
@@ -81,6 +84,27 @@ router.put('/:empId/:period', async (req, res) => {
   if (result === 'missing') return res.status(404).json({ error: 'Active employee not found.' });
   if (result === 'paid') return res.status(409).json({ error: 'Reopen the paid payroll for this month or the next month before recording this advance.' });
   if (result === 'duplicate') return res.status(409).json({ error: 'This advance reference is already in use.' });
+  res.json({ saved: true });
+});
+
+router.patch('/:empId/:period', async (req, res) => {
+  const { empId } = req.params;
+  const period = payrollPeriod(req.params.period);
+  const pay = period && parseDailyPay(req.body?.dailyPay, period.next);
+  if (!period || !pay) return res.status(400).json({ error: 'Enter a positive daily rate and valid days worked for this month.' });
+  const { month } = period;
+  const result = await prisma.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'payroll:' + empId}, 0))`;
+    const employee = await tx.employee.findFirst({ where: { empId, deletedAt: null }, select: { empId: true } });
+    if (!employee) return 'missing';
+    const where = { empId_month: { empId, month } };
+    const record = await tx.payrollMonth.findUnique({ where, select: { status: true } });
+    if (record?.status === 'Paid') return 'paid';
+    await tx.payrollMonth.upsert({ where, create: { empId, month, status: 'Unpaid', ...pay }, update: pay });
+    return 'saved';
+  });
+  if (result === 'missing') return res.status(404).json({ error: 'Active employee not found.' });
+  if (result === 'paid') return res.status(409).json({ error: 'Mark this payroll Unpaid before changing its pay basis.' });
   res.json({ saved: true });
 });
 
