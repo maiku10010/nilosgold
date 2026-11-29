@@ -63,7 +63,7 @@ router.post('/login', async (req: Request, res: Response) => {
 router.post('/change-password', authenticate, async (req: Request, res: Response) => {
   if (!assertAllowedOrigin(req, res)) return;
   const { newPassword, currentPassword } = req.body ?? {};
-  if (typeof newPassword !== 'string' || newPassword.length < 12 || Buffer.byteLength(newPassword, 'utf8') > 72) return res.status(400).json({ error: 'Use at least 12 characters and at most 72 bytes for your new password.' });
+  if (typeof newPassword !== 'string' || newPassword.length < 6 || Buffer.byteLength(newPassword, 'utf8') > 72) return res.status(400).json({ error: 'Use at least 6 characters and at most 72 bytes for your new password.' });
   try {
     const result = await userTransaction(async tx => {
       const employee = await checkActor(tx, req.user!);

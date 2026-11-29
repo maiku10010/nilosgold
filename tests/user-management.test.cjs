@@ -90,7 +90,8 @@ test('user lifecycle HTTP flows enforce credentials, sessions, access and atomic
     assert.equal((await call('/business', undefined, setup.cookie)).status, 403);
     assert.equal((await call('/users', undefined, setup.cookie)).status, 403);
     assert.equal((await call('/auth/me', undefined, setup.cookie)).data.user.mustChangePassword, true);
-    const changed = await call('/auth/change-password', { newPassword: 'staff-permanent-password' }, setup.cookie);
+    assert.equal((await call('/auth/change-password', { newPassword: 's7x!q' }, setup.cookie)).status, 400);
+    const changed = await call('/auth/change-password', { newPassword: 's7x!q2' }, setup.cookie);
     assert.equal(changed.status, 200); assert.equal(changed.data.user.mustChangePassword, false);
     assert.equal((await call('/business', undefined, setup.cookie)).status, 401);
     assert.equal((await call('/business', undefined, changed.cookie)).status, 200);
@@ -98,7 +99,7 @@ test('user lifecycle HTTP flows enforce credentials, sessions, access and atomic
     assert.equal((await call('/employee', {}, changed.cookie)).status, 403);
     assert.equal((await call('/auth/login', { userName: 'a.staff', password: temporaryPassword })).status, 401);
     assert.equal((await call('/auth/change-password', { currentPassword: 'wrong', newPassword: 'another-valid-password' }, changed.cookie)).status, 400);
-    const regular = await call('/auth/change-password', { currentPassword: 'staff-permanent-password', newPassword: 'another-valid-password' }, changed.cookie);
+    const regular = await call('/auth/change-password', { currentPassword: 's7x!q2', newPassword: 'k8m#f4' }, changed.cookie);
     assert.equal(regular.status, 200);
     assert.equal((await call('/business', undefined, changed.cookie)).status, 401);
     const reset = await call('/users/' + user.empId + '/reset-password', {}, admin.cookie);

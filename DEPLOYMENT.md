@@ -44,7 +44,7 @@ bcrypt hash is stored. There is no password retrieval or email flow.
 Temporary passwords expire after 24 hours and are consumed at login. The resulting
 restricted session can only set a password, read its own identity, or sign out.
 If that session is lost before setup completes, an admin must reset the password
-again. Passwords require 12 characters and at most 72 UTF-8 bytes.
+again. Passwords require at least 6 characters and at most 72 UTF-8 bytes.
 
 Role/status/credential changes and login redemption share a PostgreSQL transaction
 advisory lock. This protects concurrent admin changes and temp-password redemption.
