@@ -14,6 +14,16 @@ const manilaOffset = 8 * 60 * 60 * 1000;
 export const manilaMonthBoundary = (day: Date) => new Date(day.getTime() - manilaOffset);
 export const manilaSalesDate = (timestamp: Date) => new Date(timestamp.getTime() + manilaOffset).toISOString().slice(0, 10);
 
+export function payrollAdvanceExpense(advance: { id: string; date: Date; amount: Prisma.Decimal }, employeeName: string) {
+  return {
+    expenseId: `payroll-advance-${advance.id}`,
+    category: 'Payroll',
+    description: `Cash advance for ${employeeName}`,
+    expDate: advance.date,
+    amount: advance.amount,
+  };
+}
+
 export function parseDailyPay(value: unknown, nextMonth: Date) {
   if (value === null) return { dailyRate: null, daysWorked: null };
   if (typeof value !== 'object' || !value) return undefined;

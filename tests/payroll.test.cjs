@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { Prisma } = require('@prisma/client');
+const { randomUUID } = require('node:crypto');
 const { payrollPeriod, manilaMonthBoundary, manilaSalesDate, payrollTotals, parseDailyPay } = require('../dist/payroll');
 
 test('January payroll deducts December advances and uses Manila dates for invoice timestamps', () => {
@@ -43,4 +44,62 @@ test('daily-pay settings reject invalid amounts and days beyond the selected mon
     { dailyRate: '700.001', daysWorked: '1' }, { dailyRate: '700', daysWorked: '-1' },
     { dailyRate: '700', daysWorked: '28.01' },
   ]) assert.equal(parseDailyPay(payload, next), undefined);
+});
+
+test('payroll saves post net expenses once, keep advance dates, and reverse a reopened payment', async () => {
+  const records = new Map();
+  const advances = new Map();
+  const expenses = new Map();
+  const tx = {
+    $executeRaw: async () => {},
+    employee: { findFirst: async () => ({ empName: 'Test Employee' }) },
+    sales: { findMany: async () => [{ job: { laborCost: new Prisma.Decimal('1000') } }] },
+    payrollMonth: {
+      findUnique: async ({ where }) => records.get(where.empId_month.month.toISOString()),
+      findMany: async () => [],
+      upsert: async ({ create }) => records.set(create.month.toISOString(), create),
+    },
+    payrollAdvance: {
+      findUnique: async ({ where }) => advances.get(where.id),
+      create: async ({ data }) => {
+        const row = { ...data, amount: new Prisma.Decimal(data.amount) };
+        advances.set(data.id, row);
+        return row;
+      },
+      findMany: async ({ where }) => [...advances.values()].filter(row => row.date >= where.date.gte && row.date < where.date.lt),
+    },
+    expenses: {
+      findFirst: async ({ where }) => expenses.get(where.expenseId),
+      upsert: async ({ create }) => { expenses.set(create.expenseId, create); return create; },
+      updateMany: async ({ where }) => expenses.delete(where.expenseId),
+    },
+  };
+  const dbModule = require.resolve('../dist/db');
+  require.cache[dbModule] = { exports: { prisma: { $transaction: async run => run(tx) } } };
+  const router = require('../dist/routes/payroll').default;
+  const handle = router.stack.find(layer => layer.route.methods.put).route.stack[0].handle;
+  const save = async (period, body) => {
+    let result;
+    await handle({ params: { empId: 'EMP1', period }, body }, { json: value => { result = value; } });
+    return result;
+  };
+  try {
+    const advance = { id: randomUUID(), date: '2025-10-20', amount: '225.50' };
+    const disbursement = await save('2025-10', { status: 'Cash Advance', advance });
+    assert.equal(disbursement.expense.amount.toFixed(2), '225.50');
+    assert.equal(disbursement.expense.expDate.toISOString().slice(0, 10), advance.date);
+    assert.deepEqual(await save('2025-10', { status: 'Cash Advance', advance }), disbursement);
+    assert.equal(advances.size, 1);
+    const payment = await save('2025-11', { status: 'Paid' });
+    assert.equal(payment.expense.amount.toFixed(2), '774.50');
+    assert.equal(payment.expense.expDate.toISOString().slice(0, 10), manilaSalesDate(new Date()));
+    assert.equal((await save('2025-11', { status: 'Paid' })).expense, payment.expense);
+    assert.equal(expenses.size, 1);
+    const reopened = await save('2025-11', { status: 'Unpaid' });
+    assert.equal(reopened.removedExpenseId, payment.expense.expenseId);
+    assert.equal(expenses.size, 0);
+    assert.equal(advances.size, 1);
+  } finally {
+    delete require.cache[dbModule];
+  }
 });

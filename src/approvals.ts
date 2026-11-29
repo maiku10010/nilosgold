@@ -126,6 +126,10 @@ export async function queueStaffChanges(req: Request, res: Response, next: NextF
   try { spec = requestSpec(req); }
   catch { res.status(400).json({ error: 'Invalid record ID.' }); return; }
   if (!spec) { next(); return; }
+  if (spec.entity === 'EXPENSE' && spec.id.startsWith('payroll-')) {
+    res.status(409).json({ error: 'Manage this payment from the Payroll page.' });
+    return;
+  }
   const action: Action = req.method === 'DELETE' ? 'DELETE' : 'UPDATE';
   try {
     const current = await findCurrent(spec.entity, spec.id);

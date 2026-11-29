@@ -1,10 +1,21 @@
 import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { prisma } from '../db';
-import { manilaMonthBoundary, manilaSalesDate, parseDailyPay, payrollPeriod, payrollTotals } from '../payroll';
+import { isValidNonFutureDate } from '../validation';
+import { manilaMonthBoundary, manilaSalesDate, parseDailyPay, payrollAdvanceExpense, payrollPeriod, payrollTotals } from '../payroll';
 
 const router = Router();
 const statuses = ['Paid', 'Unpaid', 'Cash Advance'];
+
+function eligibleSales(month: Date, next: Date): Prisma.SalesWhereInput {
+  return {
+    deletedAt: null, salesDate: { gte: manilaMonthBoundary(month), lt: manilaMonthBoundary(next) },
+    OR: [
+      { status: { in: ['FINISHED', 'PAID', 'PARTIAL'] } },
+      { status: 'PENDING', job: { status: { in: ['FINISHED', 'RELEASED'] } } },
+    ],
+  };
+}
 
 router.get('/', async (req, res) => {
   const period = payrollPeriod(req.query.month);
@@ -13,13 +24,7 @@ router.get('/', async (req, res) => {
   const [employees, sales, records, advances] = await prisma.$transaction([
     prisma.employee.findMany({ where: { deletedAt: null }, select: { empId: true, empName: true }, orderBy: [{ empName: 'asc' }, { empId: 'asc' }] }),
     prisma.sales.findMany({
-      where: {
-        deletedAt: null, salesDate: { gte: manilaMonthBoundary(month), lt: manilaMonthBoundary(next) },
-        OR: [
-          { status: { in: ['FINISHED', 'PAID', 'PARTIAL'] } },
-          { status: 'PENDING', job: { status: { in: ['FINISHED', 'RELEASED'] } } },
-        ],
-      },
+      where: eligibleSales(month, next),
       select: { invoiceId: true, empId: true, salesDate: true, description: true, serviceType: true, job: { select: { jobCostId: true, empId: true, laborCost: true, itemName: true, deletedAt: true } } },
       orderBy: [{ salesDate: 'asc' }, { invoiceId: 'asc' }],
     }),
@@ -53,15 +58,15 @@ router.put('/:empId/:period', async (req, res) => {
   if (!period || !statuses.includes(status) || (status === 'Cash Advance') !== (advance !== undefined)) {
     return res.status(400).json({ error: 'Choose a valid payroll status and enter an amount for a cash advance.' });
   }
-  const { month, next } = period;
+  const { month, previous, next } = period;
   let entry: { id: string; date: Date; amount: string } | undefined;
   if (advance !== undefined) {
     const { id, date, amount } = advance ?? {};
     const day = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T00:00:00Z') : null;
     if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
-      || !day || !(day >= month && day < next) || day.toISOString().slice(0, 10) !== date
+      || !day || !(day >= month && day < next) || !isValidNonFutureDate(date)
       || typeof amount !== 'string' || !/^\d{1,10}(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) {
-      return res.status(400).json({ error: 'Enter a positive amount with up to two decimal places and a date in the selected month.' });
+      return res.status(400).json({ error: 'Enter a positive amount with up to two decimal places and a date in the selected month no later than today.' });
     }
     entry = { id, date: day, amount };
   }
@@ -69,22 +74,60 @@ router.put('/:empId/:period', async (req, res) => {
   const result = await prisma.$transaction(async tx => {
     // Serialize payroll writes for an employee so an advance cannot race a payment for the next month.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'payroll:' + empId}, 0))`;
-    const employee = await tx.employee.findFirst({ where: { empId, deletedAt: null }, select: { empId: true } });
-    if (!employee) return 'missing';
+    const employee = await tx.employee.findFirst({ where: { empId, deletedAt: null }, select: { empName: true } });
+    if (!employee) return { outcome: 'missing' };
+    const where = { empId_month: { empId, month } };
+    const expenseId = `payroll-payment-${empId}-${req.params.period}`;
+    const record = await tx.payrollMonth.findUnique({ where });
+    let expense;
     if (entry) {
       const existing = await tx.payrollAdvance.findUnique({ where: { id: entry.id } });
-      if (existing) return existing.empId === empId && existing.date.getTime() === entry.date.getTime() && existing.amount.equals(entry.amount) ? 'saved' : 'duplicate';
+      if (existing) {
+        if (existing.empId !== empId || existing.date.getTime() !== entry.date.getTime() || !existing.amount.equals(entry.amount)) {
+          return { outcome: 'duplicate' };
+        }
+        return { outcome: 'saved', expense: payrollAdvanceExpense(existing, employee.empName) };
+      }
       const paid = await tx.payrollMonth.findMany({ where: { empId, month: { in: [month, next] }, status: 'Paid' }, select: { month: true } });
-      if (paid.length) return 'paid';
-      await tx.payrollAdvance.create({ data: { ...entry, empId } });
+      if (paid.length) return { outcome: 'paid' };
+      const advance = await tx.payrollAdvance.create({ data: { ...entry, empId } });
+      expense = payrollAdvanceExpense(advance, employee.empName);
+    } else if (status === 'Paid') {
+      if (record?.status === 'Paid') {
+        return { outcome: 'saved', expense: await tx.expenses.findFirst({ where: { expenseId, deletedAt: null } }) };
+      }
+      const sales = await tx.sales.findMany({
+        where: {
+          ...eligibleSales(month, next),
+          AND: [
+            { OR: [{ empId }, { empId: null, job: { empId } }] },
+            { job: { deletedAt: null } },
+          ],
+        },
+        select: { job: { select: { laborCost: true } } },
+      });
+      const deductions = await tx.payrollAdvance.findMany({ where: { empId, date: { gte: previous, lt: month } } });
+      const jobs = sales.map(sale => ({ laborCost: sale.job?.laborCost ?? new Prisma.Decimal(0) }));
+      const { net } = payrollTotals(jobs, deductions, record ?? undefined);
+      if (net.gt(0)) {
+        const expDate = new Date(manilaSalesDate(new Date()));
+        const description = `Payroll payment for ${employee.empName} (${req.params.period})`;
+        expense = await tx.expenses.upsert({
+          where: { expenseId },
+          create: { expenseId, category: 'Payroll', amount: net, description, expDate },
+          update: { amount: net, description, expDate, deletedAt: null },
+        });
+      }
+    } else {
+      await tx.expenses.updateMany({ where: { expenseId, deletedAt: null }, data: { deletedAt: new Date() } });
     }
-    await tx.payrollMonth.upsert({ where: { empId_month: { empId, month } }, create: { empId, month, status }, update: { status } });
-    return 'saved';
+    await tx.payrollMonth.upsert({ where, create: { empId, month, status }, update: { status } });
+    return { outcome: 'saved', expense, removedExpenseId: status === 'Unpaid' ? expenseId : undefined };
   });
-  if (result === 'missing') return res.status(404).json({ error: 'Active employee not found.' });
-  if (result === 'paid') return res.status(409).json({ error: 'Reopen the paid payroll for this month or the next month before recording this advance.' });
-  if (result === 'duplicate') return res.status(409).json({ error: 'This advance reference is already in use.' });
-  res.json({ saved: true });
+  if (result.outcome === 'missing') return res.status(404).json({ error: 'Active employee not found.' });
+  if (result.outcome === 'paid') return res.status(409).json({ error: 'Reopen the paid payroll for this month or the next month before recording this advance.' });
+  if (result.outcome === 'duplicate') return res.status(409).json({ error: 'This advance reference is already in use.' });
+  res.json({ saved: true, expense: result.expense, removedExpenseId: result.removedExpenseId });
 });
 
 router.patch('/:empId/:period', async (req, res) => {

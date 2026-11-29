@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.manilaSalesDate = exports.manilaMonthBoundary = void 0;
 exports.payrollPeriod = payrollPeriod;
+exports.payrollAdvanceExpense = payrollAdvanceExpense;
 exports.parseDailyPay = parseDailyPay;
 exports.payrollTotals = payrollTotals;
 const client_1 = require("@prisma/client");
@@ -20,6 +21,15 @@ const manilaMonthBoundary = (day) => new Date(day.getTime() - manilaOffset);
 exports.manilaMonthBoundary = manilaMonthBoundary;
 const manilaSalesDate = (timestamp) => new Date(timestamp.getTime() + manilaOffset).toISOString().slice(0, 10);
 exports.manilaSalesDate = manilaSalesDate;
+function payrollAdvanceExpense(advance, employeeName) {
+    return {
+        expenseId: `payroll-advance-${advance.id}`,
+        category: 'Payroll',
+        description: `Cash advance for ${employeeName}`,
+        expDate: advance.date,
+        amount: advance.amount,
+    };
+}
 function parseDailyPay(value, nextMonth) {
     if (value === null)
         return { dailyRate: null, daysWorked: null };

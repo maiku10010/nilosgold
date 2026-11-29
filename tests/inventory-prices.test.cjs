@@ -19,6 +19,7 @@ const prisma = {
     update: async ({ where, data }) => { const row = rows.find(row => matches(row, where)); Object.assign(row, data); return row; },
   },
   expenses: { findMany: async () => [] },
+  payrollAdvance: { findMany: async () => [] },
   approvalRequest: {
     findFirst: async ({ where }) => requests.find(row => matches(row, where)) ?? null,
     findUnique: async ({ where }) => requests.find(row => matches(row, where)) ?? null,

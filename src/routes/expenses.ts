@@ -2,6 +2,8 @@ import express, { Request, Response, Router } from 'express';
 import { prisma } from '../db';
 import { isPositiveNumber, isValidNonFutureDate } from '../validation';
 import { friendlyId } from '../friendlyId';
+import { payrollAdvanceExpense } from '../payroll';
+import { isAdminRole } from '../auth';
 
 const router = Router();
 
@@ -31,10 +33,12 @@ router.post('/', async (req: Request, res: Response) => {
 //read operation for expenses
 router.get('/', async (req: Request, res: Response) => {
   try {
-    const [allExpenses, purchases, archivedPurchases] = await Promise.all([
-      prisma.expenses.findMany({ where: { deletedAt: null }, orderBy: { expDate: 'desc' } }),
+    const canViewPayroll = isAdminRole(req.user?.empRole);
+    const [allExpenses, purchases, archivedPurchases, advances] = await Promise.all([
+      prisma.expenses.findMany({ where: { deletedAt: null, ...(canViewPayroll ? {} : { NOT: { expenseId: { startsWith: 'payroll-' } } }) }, orderBy: { expDate: 'desc' } }),
       prisma.inventory.findMany({ where: { deletedAt: null, quantityIn: { gt: 0 }, unitPrice: { not: null } }, orderBy: { updatedAt: 'desc' } }),
       prisma.expenses.findMany({ where: { expenseId: { startsWith: 'inventory-' }, deletedAt: { not: null } }, select: { expenseId: true } }),
+      canViewPayroll ? prisma.payrollAdvance.findMany({ include: { employee: { select: { empName: true } } } }) : [],
     ]);
     const archivedIds = new Set(archivedPurchases.map(row => row.expenseId));
     const inventoryExpenses = purchases.filter(row => !archivedIds.has(`inventory-${row.referenceId}`)).map(row => ({
@@ -43,7 +47,8 @@ router.get('/', async (req: Request, res: Response) => {
       description: `Purchase: ${row.itemName} (${row.quantityIn} ${row.unit}) at ${Number(row.unitPrice).toFixed(2)} per ${row.unit}`,
       expDate: row.updatedAt, source: 'inventory' as const,
     }));
-    res.json([...allExpenses, ...inventoryExpenses].sort((a, b) => new Date(b.expDate).getTime() - new Date(a.expDate).getTime()));
+    const advanceExpenses = advances.map(advance => payrollAdvanceExpense(advance, advance.employee.empName));
+    res.json([...allExpenses, ...inventoryExpenses, ...advanceExpenses].sort((a, b) => b.expDate.getTime() - a.expDate.getTime()));
   } catch (error) {
     console.error('Error fetching expenses:', error);
     res.status(500).json({ error: 'Internal Server Error' });
@@ -56,6 +61,7 @@ router.put('/:expenseId', async (req: Request, res: Response) => {
     const targetId = Array.isArray(req.params.expenseId)
       ? req.params.expenseId[0]
       : req.params.expenseId;
+    if (targetId.startsWith('payroll-')) return res.status(409).json({ error: 'Manage this payment from the Payroll page.' });
     if (targetId.startsWith('inventory-')) return res.status(409).json({ error: 'Update inventory purchases from the Inventory page.' });
     const date = req.body.expDate;
     if (date !== undefined && !isValidNonFutureDate(date)) return res.status(400).json({ error: 'Expense date must be a valid date no later than today.' });
@@ -83,6 +89,7 @@ router.delete('/:expenseId', async (req: Request, res: Response) => {
     const targetId = Array.isArray(req.params.expenseId)
       ? req.params.expenseId[0]
       : req.params.expenseId;
+    if (targetId.startsWith('payroll-')) return res.status(409).json({ error: 'Manage this payment from the Payroll page.' });
     if (targetId.startsWith('inventory-')) {
       const referenceId = targetId.slice('inventory-'.length);
       const deleted = await prisma.$transaction(async tx => {

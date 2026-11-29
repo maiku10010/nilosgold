@@ -162,6 +162,10 @@ async function queueStaffChanges(req, res, next) {
         next();
         return;
     }
+    if (spec.entity === 'EXPENSE' && spec.id.startsWith('payroll-')) {
+        res.status(409).json({ error: 'Manage this payment from the Payroll page.' });
+        return;
+    }
     const action = req.method === 'DELETE' ? 'DELETE' : 'UPDATE';
     try {
         const current = await findCurrent(spec.entity, spec.id);

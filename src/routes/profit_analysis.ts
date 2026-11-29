@@ -13,9 +13,10 @@ router.get('/', async (req: Request, res: Response) => {
     res.status(400).json({ error: 'Choose a valid date range that does not include future dates.' }); return;
   }
   try {
-    const [sales, expenses, inquiries] = await Promise.all([
+    const [sales, expenses, advances, inquiries] = await Promise.all([
       prisma.sales.findMany({ where: { deletedAt: null, salesDate: { gte: start, lte: end }, status: { in: ['FINISHED', 'PAID', 'PARTIAL'] } }, include: { job: { include: { inquiry: { select: { quotedPrice: true } } } } } }),
       prisma.expenses.aggregate({ where: { deletedAt: null, expDate: { gte: start, lte: end } }, _sum: { amount: true } }),
+      prisma.payrollAdvance.aggregate({ where: { date: { gte: start, lte: end } }, _sum: { amount: true } }),
       prisma.inquiries.count({ where: { deletedAt: null, inqDate: { gte: start, lte: end } } }),
     ]);
     const revenue = sales.reduce((sum, sale) => sum + Number(sale.price), 0);
@@ -25,7 +26,7 @@ router.get('/', async (req: Request, res: Response) => {
       const laborCost = quote == null ? sale.job.laborCost : calculateLaborCost(quote);
       return sum + serviceCost(sale.job.serviceType, { ...sale.job, laborCost }).toNumber();
     }, 0);
-    const operatingExpenses = Number(expenses._sum.amount ?? 0);
+    const operatingExpenses = Number(expenses._sum.amount ?? 0) + Number(advances._sum.amount ?? 0);
     res.json({ start: start.toISOString(), end: end.toISOString(), revenue, jobCost, grossProfit: revenue - jobCost, expenses: operatingExpenses, netProfit: revenue - jobCost - operatingExpenses, netMargin: revenue ? ((revenue - jobCost - operatingExpenses) / revenue) * 100 : 0, inquiries, salesCount: sales.length });
   } catch (error) {
     console.error('Profit analysis could not be loaded:', error);
