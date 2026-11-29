@@ -9,6 +9,8 @@ import { validateInventoryLedger } from '../inventoryLedger';
 import { setSalePaidTotal, withSaleTotals } from '../accounting';
 import { updateSaleJobStatus } from '../saleJobStatus';
 
+import { validateJobStaff } from '../lib/jobStaff';
+
 const router = Router();
 const serviceTypes = ['Custom', 'Repair', 'Resize', 'Cleaning'];
 const saleIncludes = { client: true, job: { include: { inquiry: true } }, payments: true } as const;
@@ -171,16 +173,18 @@ router.put('/:invoiceId', async (req: Request, res: Response) => {
     }
 
     const updated = await prisma.$transaction(async (tx) => {
-      const current = await tx.sales.findFirst({ where: { invoiceId, deletedAt: null }, include: { client: true, payments: true } });
+      const current = await tx.sales.findFirst({ where: { invoiceId, deletedAt: null }, include: { client: true, payments: true, job: { select: { empId: true } } } });
       if (!current) throw Object.assign(new Error('Invoice not found.'), { statusCode: 404 });
       if (current.status === 'PENDING') throw Object.assign(new Error('Edit this invoice from its approved job costing.'), { statusCode: 409 });
       if (current.client.clientName.trim().toLocaleLowerCase() !== req.body.clientName.trim().toLocaleLowerCase()) {
         throw Object.assign(new Error('The client name and invoice number do not match.'), { statusCode: 409 });
       }
 
+      if (req.body.empId !== undefined) await validateJobStaff(tx, req.body.empId, current.empId ?? current.job?.empId);
       await tx.sales.update({
         where: { invoiceId },
         data: {
+          ...(req.body.empId !== undefined && req.body.empId !== (current.empId ?? current.job?.empId) ? { empId: req.body.empId } : {}),
           serviceType: req.body.serviceType,
           price,
           ...(date ? { salesDate: new Date(`${date}T00:00:00`) } : {}),

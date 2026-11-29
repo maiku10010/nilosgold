@@ -1,0 +1,90 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const client_1 = require("@prisma/client");
+const express_1 = require("express");
+const db_1 = require("../db");
+const payroll_1 = require("../payroll");
+const router = (0, express_1.Router)();
+const statuses = ['Paid', 'Unpaid', 'Cash Advance'];
+router.get('/', async (req, res) => {
+    const period = (0, payroll_1.payrollPeriod)(req.query.month);
+    if (!period)
+        return res.status(400).json({ error: 'Choose a valid payroll month.' });
+    const { month, previous, next } = period;
+    const [employees, sales, records, advances] = await db_1.prisma.$transaction([
+        db_1.prisma.employee.findMany({ where: { deletedAt: null }, select: { empId: true, empName: true }, orderBy: [{ empName: 'asc' }, { empId: 'asc' }] }),
+        db_1.prisma.sales.findMany({
+            where: {
+                deletedAt: null, salesDate: { gte: (0, payroll_1.manilaMonthBoundary)(month), lt: (0, payroll_1.manilaMonthBoundary)(next) },
+                OR: [
+                    { status: { in: ['FINISHED', 'PAID', 'PARTIAL'] } },
+                    { status: 'PENDING', job: { status: { in: ['FINISHED', 'RELEASED'] } } },
+                ],
+            },
+            select: { invoiceId: true, empId: true, salesDate: true, description: true, serviceType: true, job: { select: { jobCostId: true, empId: true, laborCost: true, itemName: true, deletedAt: true } } },
+            orderBy: [{ salesDate: 'asc' }, { invoiceId: 'asc' }],
+        }),
+        db_1.prisma.payrollMonth.findMany({ where: { month } }),
+        db_1.prisma.payrollAdvance.findMany({ where: { date: { gte: previous, lt: next } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] }),
+    ], { isolationLevel: client_1.Prisma.TransactionIsolationLevel.RepeatableRead });
+    res.json(employees.map(employee => {
+        const jobs = sales.filter(sale => !sale.job?.deletedAt && (sale.empId ?? sale.job?.empId) === employee.empId).map(sale => ({
+            invoiceId: sale.invoiceId, jobCostId: sale.job?.jobCostId, date: (0, payroll_1.manilaSalesDate)(sale.salesDate),
+            itemName: sale.job?.itemName || sale.description || sale.serviceType, laborCost: sale.job?.laborCost ?? new client_1.Prisma.Decimal(0),
+        }));
+        const employeeAdvances = advances.filter(advance => advance.empId === employee.empId);
+        // Each advance belongs to exactly one deduction period, even when that period is reopened.
+        const deductions = employeeAdvances.filter(advance => advance.date < month);
+        return {
+            ...employee, jobs, deductions, advances: employeeAdvances.filter(advance => advance.date >= month),
+            status: records.find(record => record.empId === employee.empId)?.status ?? 'Unpaid',
+            ...(0, payroll_1.payrollTotals)(jobs, deductions),
+        };
+    }));
+});
+router.put('/:empId/:period', async (req, res) => {
+    const { empId } = req.params;
+    const period = (0, payroll_1.payrollPeriod)(req.params.period);
+    const { status, advance } = req.body ?? {};
+    if (!period || !statuses.includes(status) || (status === 'Cash Advance') !== (advance !== undefined)) {
+        return res.status(400).json({ error: 'Choose a valid payroll status and enter an amount for a cash advance.' });
+    }
+    const { month, next } = period;
+    let entry;
+    if (advance !== undefined) {
+        const { id, date, amount } = advance ?? {};
+        const day = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T00:00:00Z') : null;
+        if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
+            || !day || !(day >= month && day < next) || day.toISOString().slice(0, 10) !== date
+            || typeof amount !== 'string' || !/^\d{1,10}(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) {
+            return res.status(400).json({ error: 'Enter a positive amount with up to two decimal places and a date in the selected month.' });
+        }
+        entry = { id, date: day, amount };
+    }
+    const result = await db_1.prisma.$transaction(async (tx) => {
+        // Serialize payroll writes for an employee so an advance cannot race a payment for the next month.
+        await tx.$executeRaw `SELECT pg_advisory_xact_lock(hashtextextended(${'payroll:' + empId}, 0))`;
+        const employee = await tx.employee.findFirst({ where: { empId, deletedAt: null }, select: { empId: true } });
+        if (!employee)
+            return 'missing';
+        if (entry) {
+            const existing = await tx.payrollAdvance.findUnique({ where: { id: entry.id } });
+            if (existing)
+                return existing.empId === empId && existing.date.getTime() === entry.date.getTime() && existing.amount.equals(entry.amount) ? 'saved' : 'duplicate';
+            const paid = await tx.payrollMonth.findMany({ where: { empId, month: { in: [month, next] }, status: 'Paid' }, select: { month: true } });
+            if (paid.length)
+                return 'paid';
+            await tx.payrollAdvance.create({ data: { ...entry, empId } });
+        }
+        await tx.payrollMonth.upsert({ where: { empId_month: { empId, month } }, create: { empId, month, status }, update: { status } });
+        return 'saved';
+    });
+    if (result === 'missing')
+        return res.status(404).json({ error: 'Active employee not found.' });
+    if (result === 'paid')
+        return res.status(409).json({ error: 'Reopen the paid payroll for this month or the next month before recording this advance.' });
+    if (result === 'duplicate')
+        return res.status(409).json({ error: 'This advance reference is already in use.' });
+    res.json({ saved: true });
+});
+exports.default = router;

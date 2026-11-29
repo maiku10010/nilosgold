@@ -10,6 +10,7 @@ const friendlyId_1 = require("../friendlyId");
 const inventoryLedger_1 = require("../inventoryLedger");
 const accounting_1 = require("../accounting");
 const saleJobStatus_1 = require("../saleJobStatus");
+const jobStaff_1 = require("../lib/jobStaff");
 const router = (0, express_1.Router)();
 const serviceTypes = ['Custom', 'Repair', 'Resize', 'Cleaning'];
 const saleIncludes = { client: true, job: { include: { inquiry: true } }, payments: true };
@@ -175,7 +176,7 @@ router.put('/:invoiceId', async (req, res) => {
             return res.status(400).json({ error: 'The client name and invoice number are required to update a sale.' });
         }
         const updated = await db_1.prisma.$transaction(async (tx) => {
-            const current = await tx.sales.findFirst({ where: { invoiceId, deletedAt: null }, include: { client: true, payments: true } });
+            const current = await tx.sales.findFirst({ where: { invoiceId, deletedAt: null }, include: { client: true, payments: true, job: { select: { empId: true } } } });
             if (!current)
                 throw Object.assign(new Error('Invoice not found.'), { statusCode: 404 });
             if (current.status === 'PENDING')
@@ -183,9 +184,12 @@ router.put('/:invoiceId', async (req, res) => {
             if (current.client.clientName.trim().toLocaleLowerCase() !== req.body.clientName.trim().toLocaleLowerCase()) {
                 throw Object.assign(new Error('The client name and invoice number do not match.'), { statusCode: 409 });
             }
+            if (req.body.empId !== undefined)
+                await (0, jobStaff_1.validateJobStaff)(tx, req.body.empId, current.empId ?? current.job?.empId);
             await tx.sales.update({
                 where: { invoiceId },
                 data: {
+                    ...(req.body.empId !== undefined && req.body.empId !== (current.empId ?? current.job?.empId) ? { empId: req.body.empId } : {}),
                     serviceType: req.body.serviceType,
                     price,
                     ...(date ? { salesDate: new Date(`${date}T00:00:00`) } : {}),

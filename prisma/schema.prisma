@@ -83,6 +83,9 @@ model Employee {
   tempPasswordExpiresAt DateTime?
   lastLoginAt DateTime?
 
+  payrollMonths    PayrollMonth[]
+  cashAdvances     PayrollAdvance[]
+  assignedSales    Sales[]
   jobs             Job_Cost[]
   sessions         AuthSession[]
   auditLogs        SystemLog[]       @relation("LogActor")
@@ -176,10 +179,34 @@ model Sales {
   // One sale can be linked to one costing; uniqueness prevents duplicate sales.
   jobCostId String?   @unique
   job       Job_Cost? @relation(fields: [jobCostId], references: [jobCostId], onDelete: SetNull)
+  empId String? @map("emp_id")
+  employee Employee? @relation(fields: [empId], references: [empId], onDelete: SetNull)
   payments SalePayment[]
 
   @@map("sales")
   @@index([universalReferenceId])
+}
+
+model PayrollMonth {
+  empId String @map("emp_id")
+  month DateTime @db.Date
+  status String
+  employee Employee @relation(fields: [empId], references: [empId], onDelete: Restrict)
+
+  @@id([empId, month])
+  @@index([month])
+  @@map("payroll_months")
+}
+
+model PayrollAdvance {
+  id String @id @db.Uuid
+  empId String @map("emp_id")
+  date DateTime @db.Date
+  amount Decimal @db.Decimal(12, 2)
+  employee Employee @relation(fields: [empId], references: [empId], onDelete: Restrict)
+
+  @@index([date, empId])
+  @@map("payroll_advances")
 }
 
 model Inventory {

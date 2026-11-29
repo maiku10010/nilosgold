@@ -17,6 +17,7 @@ import auditLogsRouter from './routes/audit_logs';
 import profitAnalysisRouter from './routes/profit_analysis';
 import goldRouter from './routes/gold';
 import approvalsRouter, { queueStaffChanges } from './approvals';
+import payrollRouter from './routes/payroll';
 import { assertAllowedOrigin, authenticate, isAllowedOrigin, requireAdmin, requirePasswordChanged } from './auth';
 import { auditMutations } from './audit';
 
@@ -54,6 +55,7 @@ app.use(queueStaffChanges);
 // Reports, approvals, and audit history are administrator-only on the server.
 app.use('/approvals', requireAdmin, approvalsRouter);
 app.use('/audit-logs', requireAdmin, auditLogsRouter);
+app.use('/payroll', requireAdmin, payrollRouter);
 app.use('/profit-analysis', requireAdmin, profitAnalysisRouter);
 app.use('/gold', goldRouter);
 

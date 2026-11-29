@@ -1,0 +1,26 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.manilaSalesDate = exports.manilaMonthBoundary = void 0;
+exports.payrollPeriod = payrollPeriod;
+exports.payrollTotals = payrollTotals;
+const client_1 = require("@prisma/client");
+function payrollPeriod(value) {
+    if (typeof value !== 'string' || !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value))
+        return null;
+    const month = new Date(value + '-01T00:00:00Z');
+    const previous = new Date(month);
+    previous.setUTCMonth(previous.getUTCMonth() - 1);
+    const next = new Date(month);
+    next.setUTCMonth(next.getUTCMonth() + 1);
+    return { month, previous, next };
+}
+const manilaOffset = 8 * 60 * 60 * 1000;
+const manilaMonthBoundary = (day) => new Date(day.getTime() - manilaOffset);
+exports.manilaMonthBoundary = manilaMonthBoundary;
+const manilaSalesDate = (timestamp) => new Date(timestamp.getTime() + manilaOffset).toISOString().slice(0, 10);
+exports.manilaSalesDate = manilaSalesDate;
+function payrollTotals(jobs, deductions) {
+    const gross = jobs.reduce((sum, job) => sum.plus(job.laborCost), new client_1.Prisma.Decimal(0));
+    const deduction = deductions.reduce((sum, advance) => sum.plus(advance.amount), new client_1.Prisma.Decimal(0));
+    return { gross, deduction, net: gross.minus(deduction) };
+}

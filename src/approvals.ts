@@ -26,7 +26,7 @@ function requestSpec(req: Request): Spec | null {
   if (segments.length !== 2 || !segments[1]) return null;
   const [resource, id] = segments;
   const resourceSpecs: Record<string, { entity: Entity; allowed: string[] }> = {
-    sales: { entity: 'SALE', allowed: ['serviceType', 'price', 'payment', 'salesDate', 'date', 'clientName', 'contactNum', 'email', 'jobStatus'] },
+    sales: { entity: 'SALE', allowed: ['serviceType', 'price', 'payment', 'salesDate', 'date', 'clientName', 'contactNum', 'email', 'jobStatus', 'empId'] },
     'job-cost': { entity: 'JOB_COST', allowed: ['goldSourceId', 'goldUsed', 'goldScrap', 'goldCostPerG', 'stoneCost', 'laborCost', 'laborCharge', 'otherCost', 'empId', 'sellingPrice', 'itemName', 'deadline', 'deliveryDate'] },
     job_costing: { entity: 'JOB_COST', allowed: ['goldSourceId', 'goldUsed', 'goldScrap', 'goldCostPerG', 'stoneCost', 'laborCost', 'laborCharge', 'otherCost', 'empId', 'sellingPrice', 'itemName', 'deadline', 'deliveryDate'] },
     inquiries: { entity: 'INQUIRY', allowed: ['customerName', 'contactInfo', 'email', 'details', 'category', 'quotedPrice', 'isFullyPaid', 'date', 'inqDate'] },
@@ -140,6 +140,7 @@ export async function queueStaffChanges(req: Request, res: Response, next: NextF
           validateServiceFields(type, req.body ?? {});
           await validateJobStaff(prisma, payload.empId, current.empId ?? null);
         }
+        if (spec.entity === 'SALE' && payload.empId !== undefined) await validateJobStaff(prisma, payload.empId, current.empId ?? current.job?.empId);
         proposedData = normalizedChanges(type ? { ...payload, goldSourceId: payload.goldSourceId === undefined ? current.goldSourceId : payload.goldSourceId } : payload, spec, type);
       }
       catch (error) { res.status(400).json({ error: (error as Error).message }); return; }
@@ -182,9 +183,11 @@ async function applyUpdate(tx: Prisma.TransactionClient, request: any, changes: 
   switch (request.entityType as Entity) {
     case 'SALE': {
       if (changes.jobStatus !== undefined) await updateSaleJobStatus(tx, id, changes.jobStatus);
-      const sale = await tx.sales.findFirst({ where: { invoiceId: id, deletedAt: null } });
+      const sale = await tx.sales.findFirst({ where: { invoiceId: id, deletedAt: null }, include: { job: { select: { empId: true } } } });
       if (!sale) throw new Error('Sale is no longer active.');
+      if (changes.empId !== undefined && changes.empId !== null && !goldRestoreSnapshot) await validateJobStaff(tx, changes.empId, sale.empId ?? sale.job?.empId);
       await tx.sales.update({ where: { invoiceId: id }, data: {
+        ...(changes.empId !== undefined ? { empId: changes.empId as string | null } : {}),
         ...(changes.serviceType !== undefined ? { serviceType: changes.serviceType as string } : {}),
         ...(changes.price !== undefined ? { price: changes.price as number } : {}),
         ...(changes.salesDate || changes.date ? { salesDate: date('salesDate') ?? date('date') } : {}),
