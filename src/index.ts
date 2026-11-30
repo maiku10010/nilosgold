@@ -16,6 +16,7 @@ import authRouter from './routes/auth';
 import auditLogsRouter from './routes/audit_logs';
 import profitAnalysisRouter from './routes/profit_analysis';
 import goldRouter from './routes/gold';
+import loyverseRouter from './routes/loyverse';
 import approvalsRouter, { queueStaffChanges } from './approvals';
 import payrollRouter from './routes/payroll';
 import { assertAllowedOrigin, authenticate, isAllowedOrigin, requireAdmin, requirePasswordChanged } from './auth';
@@ -58,6 +59,7 @@ app.use('/audit-logs', requireAdmin, auditLogsRouter);
 app.use('/payroll', requireAdmin, payrollRouter);
 app.use('/profit-analysis', requireAdmin, profitAnalysisRouter);
 app.use('/gold', goldRouter);
+app.use('/integrations/loyverse', requireAdmin, loyverseRouter);
 
 // Mount all operational CRUD routes.
 app.use('/inquiries', inquiriesRouter);

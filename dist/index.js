@@ -53,6 +53,7 @@ const auth_1 = __importDefault(require("./routes/auth"));
 const audit_logs_1 = __importDefault(require("./routes/audit_logs"));
 const profit_analysis_1 = __importDefault(require("./routes/profit_analysis"));
 const gold_1 = __importDefault(require("./routes/gold"));
+const loyverse_1 = __importDefault(require("./routes/loyverse"));
 const approvals_1 = __importStar(require("./approvals"));
 const payroll_1 = __importDefault(require("./routes/payroll"));
 const auth_2 = require("./auth");
@@ -91,6 +92,7 @@ app.use('/audit-logs', auth_2.requireAdmin, audit_logs_1.default);
 app.use('/payroll', auth_2.requireAdmin, payroll_1.default);
 app.use('/profit-analysis', auth_2.requireAdmin, profit_analysis_1.default);
 app.use('/gold', gold_1.default);
+app.use('/integrations/loyverse', auth_2.requireAdmin, loyverse_1.default);
 // Mount all operational CRUD routes.
 app.use('/inquiries', inquiries_1.default);
 app.use('/sales', sales_1.default);
