@@ -5,6 +5,7 @@ const pagination = ['limit', 'cursor'];
 const updated = ['updated_at_min', 'updated_at_max'];
 const resources: Record<string, string[]> = {
   stores: [],
+  customers: ['customer_ids'],
   items: [...pagination, ...updated],
   inventory: [...pagination, ...updated, 'store_ids', 'variant_ids'],
   receipts: [...pagination, ...updated, 'store_id', 'receipt_numbers', 'created_at_min', 'created_at_max'],
@@ -25,6 +26,14 @@ for (const [resource, filters] of Object.entries(resources)) {
         return;
       }
       url.searchParams.set(name, value);
+    }
+
+    if (resource === 'customers') {
+      const ids = url.searchParams.get('customer_ids')?.split(',');
+      if (!ids?.length || ids.length > 50 || ids.some(id => !/^[a-f0-9-]{36}$/i.test(id))) {
+        res.status(400).json({ error: 'Provide up to 50 Loyverse customer IDs.' });
+        return;
+      }
     }
 
     const token = process.env.LOYVERSE_ACCESS_TOKEN?.trim();
@@ -51,7 +60,13 @@ for (const [resource, filters] of Object.entries(resources)) {
         return;
       }
 
-      res.json(await upstream.json());
+      const data = await upstream.json();
+      if (resource === 'customers') {
+        const customers = (data.customers as { id: string; name: string }[]).map(({ id, name }) => ({ id, name }));
+        res.json({ customers });
+        return;
+      }
+      res.json(data);
     } catch (error) {
       if (error instanceof Error && error.name === 'TimeoutError') {
         res.status(504).json({ error: 'Loyverse did not respond in time.' });
