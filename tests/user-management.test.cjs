@@ -27,6 +27,9 @@ const prisma = {
     },
     update: async ({ where, data, select: fields }) => {
       const row = employees.find(row => match(row, where)); assert.ok(row);
+      if (data.userName !== undefined && employees.some(other => other !== row && other.userName === data.userName)) {
+        throw Object.assign(new Error('Duplicate'), { code: 'P2002' });
+      }
       Object.assign(row, Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)));
       return select(row, fields);
     },
@@ -102,20 +105,42 @@ test('user lifecycle HTTP flows enforce credentials, sessions, access and atomic
     const regular = await call('/auth/change-password', { currentPassword: 's7x!q2', newPassword: 'k8m#f4' }, changed.cookie);
     assert.equal(regular.status, 200);
     assert.equal((await call('/business', undefined, changed.cookie)).status, 401);
+    const userPath = '/users/' + user.empId;
+    assert.equal((await call(userPath, { empName: 'Unauthorized' }, regular.cookie, 'PATCH')).status, 403);
+    assert.equal((await call(userPath, { empName: '  ' }, admin.cookie, 'PATCH')).status, 400);
+    assert.equal((await call(userPath, { userName: 'invalid username' }, admin.cookie, 'PATCH')).status, 400);
+    assert.equal((await call(userPath, { userName: 'admin' }, admin.cookie, 'PATCH')).status, 409);
+
+    const edit = await call(userPath, { empName: '  Renamed Staff  ', userName: 'renamed.staff' }, admin.cookie, 'PATCH');
+    assert.equal(edit.status, 200);
+    assert.equal(edit.data.user.empName, 'Renamed Staff');
+    assert.equal(edit.data.user.userName, 'renamed.staff');
+    assert.equal(edit.data.user.empRole, 'Staff');
+    const audit = logs.find(row => row.action === 'USER_DETAILS_CHANGED');
+    assert.deepEqual(audit.details.before, { empName: 'A Staff', userName: 'a.staff' });
+    assert.deepEqual(audit.details.after, { empName: 'Renamed Staff', userName: 'renamed.staff' });
+    assert.equal((await call('/business', undefined, regular.cookie)).status, 200);
+    assert.equal((await call('/auth/login', { userName: 'a.staff', password: 'k8m#f4' })).status, 401);
+    assert.equal((await call('/auth/login', { userName: 'renamed.staff', password: 'k8m#f4' })).status, 200);
+
+    failAudit = true;
+    assert.equal((await call(userPath, { empName: 'Rollback edit' }, admin.cookie, 'PATCH')).status, 500);
+    failAudit = false;
+    assert.equal(employees.find(row => row.empId === user.empId).empName, 'Renamed Staff');
     const reset = await call('/users/' + user.empId + '/reset-password', {}, admin.cookie);
     assert.equal(reset.status, 200); assert.notEqual(reset.data.temporaryPassword, temporaryPassword);
     assert.equal((await call('/business', undefined, regular.cookie)).status, 401);
     employees.find(row => row.empId === user.empId).tempPasswordExpiresAt = new Date(Date.now() - 1);
-    assert.equal((await call('/auth/login', { userName: 'a.staff', password: reset.data.temporaryPassword })).status, 401);
+    assert.equal((await call('/auth/login', { userName: 'renamed.staff', password: reset.data.temporaryPassword })).status, 401);
     const reset2 = await call('/users/' + user.empId + '/reset-password', {}, admin.cookie);
-    const setup2 = await call('/auth/login', { userName: 'a.staff', password: reset2.data.temporaryPassword });
+    const setup2 = await call('/auth/login', { userName: 'renamed.staff', password: reset2.data.temporaryPassword });
     employees.find(row => row.empId === user.empId).tempPasswordExpiresAt = new Date(Date.now() - 1);
     assert.equal((await call('/auth/change-password', { newPassword: 'cannot-expired-password' }, setup2.cookie)).status, 401);
     const reset3 = await call('/users/' + user.empId + '/reset-password', {}, admin.cookie);
-    const setup3 = await call('/auth/login', { userName: 'a.staff', password: reset3.data.temporaryPassword });
+    const setup3 = await call('/auth/login', { userName: 'renamed.staff', password: reset3.data.temporaryPassword });
     await call('/users/' + user.empId, { active: false }, admin.cookie, 'PATCH');
     assert.equal((await call('/business', undefined, setup3.cookie)).status, 401);
-    assert.equal((await call('/auth/login', { userName: 'a.staff', password: reset3.data.temporaryPassword })).status, 401);
+    assert.equal((await call('/auth/login', { userName: 'renamed.staff', password: reset3.data.temporaryPassword })).status, 401);
     assert.ok(employees.find(row => row.empId === user.empId));
     assert.equal((await call('/users/' + user.empId, { active: true }, admin.cookie, 'PATCH')).status, 200);
     for (const body of [{ active: false }, { empRole: 'Staff' }]) assert.equal((await call('/users/admin', body, admin.cookie, 'PATCH')).status, 400);
