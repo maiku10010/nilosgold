@@ -9,6 +9,7 @@ const email_1 = require("../services/email");
 const friendlyId_1 = require("../friendlyId");
 const inventoryLedger_1 = require("../inventoryLedger");
 const accounting_1 = require("../accounting");
+const loyverseSales_1 = require("../services/loyverseSales");
 const saleJobStatus_1 = require("../saleJobStatus");
 const jobStaff_1 = require("../lib/jobStaff");
 const router = (0, express_1.Router)();
@@ -21,6 +22,7 @@ router.post('/', (_req, res) => {
 });
 router.get('/', async (_req, res) => {
     try {
+        await (0, loyverseSales_1.syncLoyverseSales)();
         const sales = await db_1.prisma.sales.findMany({ where: { deletedAt: null }, include: saleIncludes, orderBy: { salesDate: 'desc' } });
         res.json(sales.map(accounting_1.withSaleTotals));
     }

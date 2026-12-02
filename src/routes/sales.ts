@@ -7,6 +7,7 @@ import { receiptEmail, sendSystemEmail } from '../services/email';
 import { friendlyId } from '../friendlyId';
 import { validateInventoryLedger } from '../inventoryLedger';
 import { setSalePaidTotal, withSaleTotals } from '../accounting';
+import { syncLoyverseSales } from '../services/loyverseSales';
 import { updateSaleJobStatus } from '../saleJobStatus';
 
 import { validateJobStaff } from '../lib/jobStaff';
@@ -23,6 +24,7 @@ router.post('/', (_req: Request, res: Response) => {
 
 router.get('/', async (_req: Request, res: Response) => {
   try {
+    await syncLoyverseSales();
     const sales = await prisma.sales.findMany({ where: { deletedAt: null }, include: saleIncludes, orderBy: { salesDate: 'desc' } });
     res.json(sales.map(withSaleTotals));
   } catch (error) {
