@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.queueStaffChanges = queueStaffChanges;
+const payroll_1 = require("./payroll");
 const jobStaff_1 = require("./lib/jobStaff");
 const readableError_1 = require("./lib/readableError");
 const jobCostingSchema_1 = require("./lib/jobCostingSchema");
@@ -24,8 +25,8 @@ function requestSpec(req) {
     const [resource, id] = segments;
     const resourceSpecs = {
         sales: { entity: 'SALE', allowed: ['serviceType', 'price', 'payment', 'salesDate', 'date', 'clientName', 'contactNum', 'email', 'jobStatus', 'empId'] },
-        'job-cost': { entity: 'JOB_COST', allowed: ['goldSourceId', 'goldUsed', 'goldScrap', 'goldCostPerG', 'stoneCost', 'laborCost', 'laborCharge', 'otherCost', 'empId', 'sellingPrice', 'itemName', 'deadline', 'deliveryDate'] },
-        job_costing: { entity: 'JOB_COST', allowed: ['goldSourceId', 'goldUsed', 'goldScrap', 'goldCostPerG', 'stoneCost', 'laborCost', 'laborCharge', 'otherCost', 'empId', 'sellingPrice', 'itemName', 'deadline', 'deliveryDate'] },
+        'job-cost': { entity: 'JOB_COST', allowed: ['goldSourceId', 'goldUsed', 'goldScrap', 'goldCostPerG', 'commissionGoldRate', 'stoneCost', 'laborCost', 'laborCharge', 'otherCost', 'empId', 'sellingPrice', 'itemName', 'deadline', 'deliveryDate'] },
+        job_costing: { entity: 'JOB_COST', allowed: ['goldSourceId', 'goldUsed', 'goldScrap', 'goldCostPerG', 'commissionGoldRate', 'stoneCost', 'laborCost', 'laborCharge', 'otherCost', 'empId', 'sellingPrice', 'itemName', 'deadline', 'deliveryDate'] },
         inquiries: { entity: 'INQUIRY', allowed: ['customerName', 'contactInfo', 'email', 'details', 'category', 'quotedPrice', 'isFullyPaid', 'date', 'inqDate'] },
         expenses: { entity: 'EXPENSE', allowed: ['category', 'amount', 'description', 'expDate', 'date'] },
         inventory: { entity: 'INVENTORY', allowed: ['itemName', 'category', 'quantityIn', 'quantityOut', 'quantityLoss', 'goldIn', 'goldOut', 'scraps', 'scrap', 'unit', 'unitPrice', 'date', 'updatedAt'] },
@@ -57,7 +58,7 @@ async function findCurrent(entity, id) {
         case 'CLIENT': return db_1.prisma.client.findFirst({ where: { clientId: id, deletedAt: null } });
     }
 }
-const numericFields = new Set(['price', 'payment', 'goldUsed', 'goldScrap', 'goldCostPerG', 'stoneCost', 'laborCost', 'laborCharge', 'otherCost', 'sellingPrice', 'quotedPrice', 'amount', 'goldIn', 'goldOut', 'scraps', 'quantityIn', 'quantityOut', 'quantityLoss', 'unitPrice']);
+const numericFields = new Set(['price', 'payment', 'goldUsed', 'goldScrap', 'goldCostPerG', 'commissionGoldRate', 'stoneCost', 'laborCost', 'laborCharge', 'otherCost', 'sellingPrice', 'quotedPrice', 'amount', 'goldIn', 'goldOut', 'scraps', 'quantityIn', 'quantityOut', 'quantityLoss', 'unitPrice']);
 const positiveFields = new Set(['price', 'sellingPrice', 'amount', 'unitPrice']);
 const nullableStringFields = new Set(['contactInfo', 'email', 'details', 'description', 'contactNum', 'goldSourceId']);
 function normalizedChanges(body, spec, serviceType) {
@@ -77,6 +78,10 @@ function normalizedChanges(body, spec, serviceType) {
         }
         if (spec.entity === 'JOB_COST' && key === 'laborCost')
             continue;
+        if (spec.entity === 'JOB_COST' && key === 'commissionGoldRate') {
+            changes[key] = (0, payroll_1.parseCommissionGoldRate)(raw)?.toString() ?? null;
+            continue;
+        }
         if (spec.entity === 'JOB_COST' && key === 'stoneCost') {
             changes[key] = (0, jobCostingSchema_1.parseStoneCost)(raw);
             continue;
@@ -285,6 +290,7 @@ async function applyUpdate(tx, request, changes, goldRestoreSnapshot) {
             await tx.job_Cost.update({ where: { jobCostId: id }, data: {
                     ...(jobFields.goldUsed !== undefined ? { goldUsed: jobFields.goldUsed === null ? null : (0, goldAllocation_1.goldWeight)(jobFields.goldUsed) } : {}),
                     ...(jobFields.goldScrap !== undefined ? { goldScrap: jobFields.goldScrap === null ? null : (0, goldAllocation_1.goldWeight)(jobFields.goldScrap) } : {}),
+                    ...(jobFields.commissionGoldRate !== undefined ? { commissionGoldRate: (0, payroll_1.parseCommissionGoldRate)(jobFields.commissionGoldRate) } : {}),
                     ...(jobFields.goldCostPerG !== undefined ? { goldCostPerG: jobFields.goldCostPerG === null ? null : Number(Number(jobFields.goldCostPerG).toFixed(2)) } : {}),
                     ...(jobFields.stoneCost !== undefined ? { stoneCost: (0, jobCostingSchema_1.parseStoneCost)(jobFields.stoneCost) } : {}),
                     ...(laborCost !== undefined ? { laborCost } : {}),

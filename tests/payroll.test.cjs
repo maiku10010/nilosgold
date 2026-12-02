@@ -53,7 +53,7 @@ test('payroll saves post net expenses once, keep advance dates, and reverse a re
   const tx = {
     $executeRaw: async () => {},
     employee: { findFirst: async () => ({ empName: 'Test Employee' }) },
-    sales: { findMany: async () => [{ job: { laborCost: new Prisma.Decimal('1000') } }] },
+    sales: { findMany: async () => [{ empId: 'EMP1', job: { laborCost: new Prisma.Decimal('1000') } }] },
     payrollMonth: {
       findUnique: async ({ where }) => records.get(where.empId_month.month.toISOString()),
       findMany: async () => [],
@@ -102,4 +102,15 @@ test('payroll saves post net expenses once, keep advance dates, and reverse a re
   } finally {
     delete require.cache[dbModule];
   }
+});
+
+test('custom residual-gold commission uses the saved market rate and worker eligibility', () => {
+  const { customGoldCommission, parseCommissionGoldRate } = require('../dist/payroll');
+  const job = { serviceType: 'Custom', customerGold: true, goldScrap: new Prisma.Decimal('2.25'), commissionGoldRate: parseCommissionGoldRate('6000') };
+  assert.equal(customGoldCommission(job, 'Dave').toFixed(2), '8505.00');
+  assert.equal(customGoldCommission(job, 'Nilo').toFixed(2), '8505.00');
+  assert.equal(customGoldCommission(job, 'Keneth Maceda').toFixed(2), '0.00');
+  assert.equal(customGoldCommission({ ...job, customerGold: false }, 'Keneth Maceda').toFixed(2), '8505.00');
+  assert.equal(customGoldCommission({ ...job, commissionGoldRate: null }, 'Dave').toFixed(2), '0.00');
+  assert.throws(() => parseCommissionGoldRate('bad'), { statusCode: 400 });
 });

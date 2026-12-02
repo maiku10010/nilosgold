@@ -9,6 +9,9 @@ import { friendlyId } from '../friendlyId';
 import { isNonNegativeNumber, isPositiveNumber, isTodayOrFutureDate } from '../validation';
 import { readyEmail, sendSystemEmail } from '../services/email';
 import { validateInventoryLedger } from '../inventoryLedger';
+import { syncLoyverseSales } from '../services/loyverseSales';
+import { parseCommissionGoldRate } from '../payroll';
+import { isAdminRole } from '../auth';
 import { withSaleTotals } from '../accounting';
 import { goldWeight, syncGoldAllocation, releaseGoldAllocation, reverseJobInventory } from '../goldAllocation';
 
@@ -97,6 +100,7 @@ router.post('/', async (req: Request, res: Response) => {
           goldUsed: rules.gold ? goldUsed : null,
           goldScrap: rules.scrap ? goldScrap : null,
           goldCostPerG: rules.gold ? goldCostPerG : null,
+          ...(req.body.commissionGoldRate !== undefined ? { commissionGoldRate: parseCommissionGoldRate(req.body.commissionGoldRate) } : {}),
           stoneCost: rules.stone ? stoneCost : null,
           laborCost: rules.labor ? laborCost : null,
           laborCharge: rules.labor ? laborCharge : null,
@@ -155,6 +159,7 @@ router.get('/staff', async (_req: Request, res: Response) => {
 
 router.get('/', async (_req: Request, res: Response) => {
   try {
+    await syncLoyverseSales();
     const jobCosts = await prisma.job_Cost.findMany({ where: { deletedAt: null }, include: includeJob, orderBy: { jobDate: 'desc' } });
     res.json(jobCosts.map(withJobSaleTotals));
   } catch (error) {
@@ -170,7 +175,16 @@ router.post('/:jobCostId/approve', async (req: Request, res: Response) => {
       const current = await tx.job_Cost.findFirst({ where: { jobCostId, deletedAt: null }, include: { sales: true } });
       if (!current) throw Object.assign(new Error('Job costing record not found.'), { statusCode: 404 });
       if (current.status !== 'PENDING' || !current.sales || current.sales.deletedAt) throw Object.assign(new Error('Only a pending costing with an active invoice can be approved.'), { statusCode: 409 });
-      await tx.job_Cost.update({ where: { jobCostId }, data: { status: 'APPROVED' } });
+      const posReceipt = current.sales.invoiceId?.startsWith('LV-') === true;
+      if (posReceipt && !isAdminRole(req.user?.empRole)) {
+        throw Object.assign(new Error('Administrator access is required to approve a POS receipt.'), { statusCode: 403 });
+      }
+      if (posReceipt) {
+        await tx.sales.update({
+          where: { invoiceId: current.sales.invoiceId }, data: { status: 'FINISHED', empId: current.empId },
+        });
+      }
+      await tx.job_Cost.update({ where: { jobCostId }, data: { status: posReceipt ? 'FINISHED' : 'APPROVED' } });
       return withJobSaleTotals(await tx.job_Cost.findUniqueOrThrow({ where: { jobCostId }, include: includeJob }));
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     res.json(approved);
@@ -247,6 +261,7 @@ router.put('/:jobCostId', async (req: Request, res: Response) => {
           goldUsed: rules.gold ? goldUsed : null,
           goldScrap: rules.scrap ? goldScrap : null,
           goldCostPerG: rules.gold ? goldCostPerG : null,
+          ...(req.body.commissionGoldRate !== undefined ? { commissionGoldRate: parseCommissionGoldRate(req.body.commissionGoldRate) } : {}),
           stoneCost: rules.stone ? stoneCost : null,
           laborCost: rules.labor ? laborCost : null,
           laborCharge: rules.labor ? laborCharge : null,

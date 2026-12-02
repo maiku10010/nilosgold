@@ -44,8 +44,26 @@ async function importLoyverseSales(token) {
         if (eligible.length) {
             const existing = await db_1.prisma.sales.findMany({
                 where: { invoiceId: { in: eligible.map(entry => entry.invoiceId) } },
-                select: { invoiceId: true },
+                select: { invoiceId: true, jobCostId: true, deletedAt: true, clientId: true, empId: true, salesDate: true, serviceType: true, description: true },
             });
+            for (const sale of existing) {
+                if (sale.deletedAt || sale.jobCostId)
+                    continue;
+                const jobCostId = 'JOB-' + sale.invoiceId;
+                await db_1.prisma.$transaction(async (tx) => {
+                    const staged = await tx.sales.updateMany({
+                        where: { invoiceId: sale.invoiceId, jobCostId: null, deletedAt: null },
+                        data: { status: 'PENDING' },
+                    });
+                    if (!staged.count)
+                        return;
+                    await tx.job_Cost.create({ data: {
+                            jobCostId, status: 'PENDING', clientId: sale.clientId, empId: sale.empId,
+                            serviceType: sale.serviceType, itemName: sale.serviceType, jobDate: sale.salesDate,
+                        } });
+                    await tx.sales.update({ where: { invoiceId: sale.invoiceId }, data: { jobCostId } });
+                });
+            }
             const imported = new Set(existing.map(sale => sale.invoiceId));
             const pending = eligible.filter(entry => !imported.has(entry.invoiceId));
             if (pending.length) {
@@ -62,9 +80,14 @@ async function importLoyverseSales(token) {
                     try {
                         await db_1.prisma.$transaction(async (tx) => {
                             await tx.client.upsert({ where: { clientId }, update: {}, create: { clientId, clientName } });
+                            const empId = matches.length === 1 ? matches[0].empId : undefined;
+                            const jobCostId = 'JOB-' + invoiceId;
+                            await tx.job_Cost.create({ data: {
+                                    jobCostId, status: 'PENDING', clientId, empId, serviceType, itemName: serviceType, jobDate: date,
+                                } });
                             await tx.sales.create({ data: {
-                                    invoiceId, clientId, serviceType, salesDate: date, status: 'PAID', price: receipt.total_money,
-                                    empId: matches.length === 1 ? matches[0].empId : undefined,
+                                    invoiceId, clientId, jobCostId, serviceType, salesDate: date, status: 'PENDING', price: receipt.total_money,
+                                    empId,
                                     description: modifiers.join(', ') || null,
                                     payments: { create: { paymentId: invoiceId, amount: receipt.total_money, paidAt: date, method: 'Loyverse' } },
                                 } });

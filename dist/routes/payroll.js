@@ -25,16 +25,18 @@ router.get('/', async (req, res) => {
         db_1.prisma.employee.findMany({ where: { deletedAt: null }, select: { empId: true, empName: true }, orderBy: [{ empName: 'asc' }, { empId: 'asc' }] }),
         db_1.prisma.sales.findMany({
             where: eligibleSales(month, next),
-            select: { invoiceId: true, empId: true, salesDate: true, description: true, serviceType: true, job: { select: { jobCostId: true, empId: true, laborCost: true, itemName: true, deletedAt: true } } },
+            select: { invoiceId: true, empId: true, salesDate: true, description: true, serviceType: true, job: { select: { ...payroll_1.commissionJobFields, jobCostId: true, empId: true, laborCost: true, itemName: true, deletedAt: true } } },
             orderBy: [{ salesDate: 'asc' }, { invoiceId: 'asc' }],
         }),
         db_1.prisma.payrollMonth.findMany({ where: { month } }),
         db_1.prisma.payrollAdvance.findMany({ where: { date: { gte: previous, lt: next } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] }),
     ], { isolationLevel: client_1.Prisma.TransactionIsolationLevel.RepeatableRead });
     res.json(employees.map(employee => {
-        const jobs = sales.filter(sale => !sale.job?.deletedAt && (sale.empId ?? sale.job?.empId) === employee.empId).map(sale => ({
+        const jobs = sales.filter(sale => !sale.job?.deletedAt && ((sale.empId ?? sale.job?.empId) === employee.empId || sale.job?.empId === employee.empId)).map(sale => ({
             invoiceId: sale.invoiceId, jobCostId: sale.job?.jobCostId, date: (0, payroll_1.manilaSalesDate)(sale.salesDate),
-            itemName: sale.job?.itemName || sale.description || sale.serviceType, laborCost: sale.job?.laborCost ?? new client_1.Prisma.Decimal(0),
+            itemName: sale.job?.itemName || sale.description || sale.serviceType,
+            laborCost: (sale.empId ?? sale.job?.empId) === employee.empId ? sale.job?.laborCost ?? new client_1.Prisma.Decimal(0) : new client_1.Prisma.Decimal(0),
+            commission: sale.job?.empId === employee.empId ? (0, payroll_1.customGoldCommission)(sale.job, employee.empName) : undefined,
         }));
         const employeeAdvances = advances.filter(advance => advance.empId === employee.empId);
         // Each advance belongs to exactly one deduction period, even when that period is reopened.
@@ -100,14 +102,17 @@ router.put('/:empId/:period', async (req, res) => {
                 where: {
                     ...eligibleSales(month, next),
                     AND: [
-                        { OR: [{ empId }, { empId: null, job: { empId } }] },
+                        { OR: [{ empId }, { job: { empId } }] },
                         { job: { deletedAt: null } },
                     ],
                 },
-                select: { job: { select: { laborCost: true } } },
+                select: { empId: true, job: { select: { ...payroll_1.commissionJobFields, empId: true, laborCost: true } } },
             });
             const deductions = await tx.payrollAdvance.findMany({ where: { empId, date: { gte: previous, lt: month } } });
-            const jobs = sales.map(sale => ({ laborCost: sale.job?.laborCost ?? new client_1.Prisma.Decimal(0) }));
+            const jobs = sales.map(sale => ({
+                laborCost: (sale.empId ?? sale.job?.empId) === empId ? sale.job?.laborCost ?? new client_1.Prisma.Decimal(0) : new client_1.Prisma.Decimal(0),
+                commission: sale.job?.empId === empId ? (0, payroll_1.customGoldCommission)(sale.job, employee.empName) : undefined,
+            }));
             const { net } = (0, payroll_1.payrollTotals)(jobs, deductions, record ?? undefined);
             if (net.gt(0)) {
                 const expDate = new Date((0, payroll_1.manilaSalesDate)(new Date()));

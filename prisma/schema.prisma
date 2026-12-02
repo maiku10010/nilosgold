@@ -138,6 +138,7 @@ model Job_Cost {
   laborCost       Decimal?  @default(0.00)
   laborCharge     Decimal?  @default(0.00) @map("labor_charge")
   otherCost       Decimal   @default(0.00) @map("other_cost")
+  commissionGoldRate Decimal? @map("commission_gold_rate") @db.Decimal(12, 2)
   goldCostPerG    Decimal?  @default(0.00) @db.Decimal(12, 2)
   status          JobStatus @default(IN_PROGRESS)
   jobDate         DateTime? @default(now()) @map("date")
