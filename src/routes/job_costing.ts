@@ -5,7 +5,7 @@ import { roundTwo } from '../rounding';
 import { Request, Response, Router } from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db';
-import { friendlyId } from '../friendlyId';
+import { formatInvoiceNumber, friendlyId } from '../friendlyId';
 import { isNonNegativeNumber, isPositiveNumber, isTodayOrFutureDate } from '../validation';
 import { readyEmail, sendSystemEmail } from '../services/email';
 import { validateInventoryLedger } from '../inventoryLedger';
@@ -115,7 +115,7 @@ router.post('/', async (req: Request, res: Response) => {
       await validateInventoryLedger(tx);
       const sale = await tx.sales.create({
         data: {
-          invoiceId: friendlyId(),
+          invoiceId: formatInvoiceNumber(friendlyId()),
           universalReferenceId: createdJob.universalReferenceId,
           serviceType,
           price: sellingPrice,
@@ -207,7 +207,7 @@ router.post('/:jobCostId/ready', async (req: Request, res: Response) => {
       return tx.job_Cost.findUniqueOrThrow({ where: { jobCostId }, include: { sales: { include: { client: true } } } });
     });
     if (job.readyNotifiedAt) { res.json({ job, notification: { sent: true, reason: 'A pickup notification was already sent.' } }); return; }
-    const result = await sendSystemEmail(job.sales?.client.email, `Your item is ready · ${job.sales?.invoiceId}`, readyEmail(job as any), `ready-for-pickup-${job.jobCostId}`);
+    const result = await sendSystemEmail(job.sales?.client.email, `Your item is ready · ${formatInvoiceNumber(job.sales?.invoiceId ?? "")}`, readyEmail(job as any), `ready-for-pickup-${job.jobCostId}`);
     if (result.sent) await prisma.job_Cost.update({ where: { jobCostId }, data: { readyNotifiedAt: new Date() } });
     res.json({ job: await prisma.job_Cost.findUniqueOrThrow({ where: { jobCostId }, include: includeJob }), notification: result });
   } catch (error) {

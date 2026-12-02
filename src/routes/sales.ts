@@ -4,7 +4,7 @@ import { Request, Response, Router } from 'express';
 import { prisma } from '../db';
 import { isNonNegativeNumber, isPositiveNumber, isValidNonFutureDate, isValidPHContact, isValidEmail } from '../validation';
 import { receiptEmail, sendSystemEmail } from '../services/email';
-import { friendlyId } from '../friendlyId';
+import { formatInvoiceNumber, friendlyId } from '../friendlyId';
 import { validateInventoryLedger } from '../inventoryLedger';
 import { setSalePaidTotal, withSaleTotals } from '../accounting';
 import { syncLoyverseSales } from '../services/loyverseSales';
@@ -122,7 +122,7 @@ router.post('/:invoiceId/receipt', async (req: Request, res: Response) => {
 
     const notification = await sendSystemEmail(
       sale.client.email,
-      `Official Receipt · ${sale.invoiceId}`,
+      `Official Receipt · ${formatInvoiceNumber(sale.invoiceId)}`,
       receiptEmail(withSaleTotals(sale)),
       `official-receipt-${sale.invoiceId}`,
     );
