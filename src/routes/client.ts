@@ -1,7 +1,7 @@
 import express, { Request, Response, Router } from 'express';
 import { prisma } from '../db';
 import { friendlyId } from '../friendlyId';
-import { isValidEmail, isValidPHContact } from '../validation';
+import { isValidEmail, isValidOptionalPHContact } from '../validation';
 import { clientBalance, withSaleTotals } from '../accounting';
 
 const router = Router();
@@ -9,13 +9,13 @@ const router = Router();
 //create operation for client
 router.post('/', async (req: Request, res: Response) => {
   try {
-    if (!isValidPHContact(req.body.contactNum)) return res.status(400).json({ error: 'Enter a valid Philippine contact number (11 digits starting with 09).' });
+    if (!isValidOptionalPHContact(req.body.contactNum)) return res.status(400).json({ error: 'Enter a valid Philippine contact number (11 digits starting with 09).' });
     if (req.body.email && !isValidEmail(req.body.email)) return res.status(400).json({ error: 'Enter a valid email address.' });
     const newClient = await prisma.client.create({
       data: {
         clientId: friendlyId(),
         clientName: req.body.clientName,
-        contactNum: req.body.contactNum,
+        contactNum: req.body.contactNum || null,
         email: req.body.email || null,
       }
     });
@@ -47,13 +47,13 @@ router.put('/:clientId', async (req: Request, res: Response) => {
     const targetId = Array.isArray(req.params.clientId)
       ? req.params.clientId[0]
       : req.params.clientId;
-    if (!isValidPHContact(req.body.contactNum)) return res.status(400).json({ error: 'Enter a valid Philippine contact number (11 digits starting with 09).' });
+    if (!isValidOptionalPHContact(req.body.contactNum)) return res.status(400).json({ error: 'Enter a valid Philippine contact number (11 digits starting with 09).' });
     if (req.body.email && !isValidEmail(req.body.email)) return res.status(400).json({ error: 'Enter a valid email address.' });
     const updatedClient = await prisma.client.update({
       where: { clientId: targetId },
       data: {
         clientName: req.body.clientName,
-        contactNum: req.body.contactNum,
+        contactNum: req.body.contactNum === undefined ? undefined : req.body.contactNum || null,
         email: req.body.email ?? undefined,
       }
     });

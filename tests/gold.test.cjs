@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createGoldPriceService } = require('../dist/services/gold');
-const { isValidPHContact } = require('../dist/validation');
+const { isValidPHContact, isValidOptionalPHContact } = require('../dist/validation');
 const start = Date.parse('2026-10-14T01:00:00Z');
 const good = { currency: 'PHP', metal: 'XAU', timestamp: start / 1000, price_gram_24k: 8000 };
 const response = data => ({ ok: true, json: async () => data });
@@ -72,4 +72,9 @@ test('configured provider cannot send API key to an unexpected host', async () =
 test('phone validation accepts only 11 numeric digits beginning with 09', () => {
   assert.equal(isValidPHContact('09123456789'), true);
   for (const value of ['', '09123', '091234567890', '+639123456789', '0912-345-6789', ' 09123456789', '0912345678a', '08123456789', 9123456789]) assert.equal(isValidPHContact(value), false);
+});
+
+test('optional mobile numbers accept blanks and validate supplied values', () => {
+  for (const value of [undefined, null, '', '09123456789']) assert.equal(isValidOptionalPHContact(value), true);
+  for (const value of ['09123', ' ', 0, false]) assert.equal(isValidOptionalPHContact(value), false);
 });

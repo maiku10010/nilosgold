@@ -2,7 +2,7 @@ import { getInquiryServiceType } from '../lib/serviceRules';
 import { Request, Response, Router } from 'express';
 import { prisma } from '../db';
 import { friendlyId } from '../friendlyId';
-import { isNonNegativeNumber, isValidNonFutureDate, isValidPHContact, isValidEmail } from '../validation';
+import { isNonNegativeNumber, isValidNonFutureDate, isValidOptionalPHContact, isValidEmail } from '../validation';
 
 const router = Router();
 
@@ -15,7 +15,7 @@ router.post('/', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Enter a customer, category, and valid quote.' });
     }
     if (email && (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))) return res.status(400).json({ error: 'Enter a valid customer email address.' });
-    if (contactInfo && !isValidPHContact(contactInfo)) return res.status(400).json({ error: 'Enter a valid Philippine contact number (11 digits starting with 09).' });
+    if (!isValidOptionalPHContact(contactInfo)) return res.status(400).json({ error: 'Enter a valid Philippine contact number (11 digits starting with 09).' });
     if (isFullyPaid !== undefined && typeof isFullyPaid !== 'boolean') return res.status(400).json({ error: 'Fully Paid must be true or false.' });
 
     const inquiry = await prisma.inquiries.create({
@@ -23,7 +23,7 @@ router.post('/', async (req: Request, res: Response) => {
         inquiryId: friendlyId(),
         universalReferenceId: friendlyId(),
         customerName: customerName.trim(),
-        contactInfo: typeof contactInfo === 'string' ? contactInfo.trim() : null,
+        contactInfo: contactInfo || null,
         email: typeof email === 'string' && email.trim() ? email.trim() : null,
         details: typeof details === 'string' ? details.trim() : null,
         category: category.trim(),
@@ -69,7 +69,7 @@ router.put('/:inquiryId', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Enter a customer, category, and valid quote.' });
     }
     if (req.body.email && !isValidEmail(req.body.email)) return res.status(400).json({ error: 'Enter a valid customer email address.' });
-    if (req.body.contactInfo && !isValidPHContact(req.body.contactInfo)) return res.status(400).json({ error: 'Enter a valid Philippine contact number (11 digits starting with 09).' });
+    if (!isValidOptionalPHContact(req.body.contactInfo)) return res.status(400).json({ error: 'Enter a valid Philippine contact number (11 digits starting with 09).' });
     if (req.body.isFullyPaid !== undefined && typeof req.body.isFullyPaid !== 'boolean') return res.status(400).json({ error: 'Fully Paid must be true or false.' });
 
     const existing = await prisma.inquiries.findFirst({ where: { inquiryId, deletedAt: null }, include: { jobCost: true } });
@@ -80,7 +80,7 @@ router.put('/:inquiryId', async (req: Request, res: Response) => {
       where: { inquiryId },
       data: {
         customerName: req.body.customerName.trim(),
-        contactInfo: typeof req.body.contactInfo === 'string' ? req.body.contactInfo.trim() : null,
+        contactInfo: req.body.contactInfo || null,
         email: typeof req.body.email === 'string' && req.body.email.trim() ? req.body.email.trim() : null,
         details: typeof req.body.details === 'string' ? req.body.details.trim() : null,
         category: req.body.category.trim(),

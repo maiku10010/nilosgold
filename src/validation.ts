@@ -36,6 +36,9 @@ export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function isValidPHContact(value: unknown): boolean {
   return typeof value === 'string' && PH_CONTACT_PATTERN.test(value);
 }
+export function isValidOptionalPHContact(value: unknown): boolean {
+  return value == null || value === '' || isValidPHContact(value);
+}
 export function isValidEmail(value: unknown): boolean {
   return typeof value === 'string' && EMAIL_PATTERN.test(value.trim());
 }

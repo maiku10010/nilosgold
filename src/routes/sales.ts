@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { reverseJobInventory } from '../goldAllocation';
 import { Request, Response, Router } from 'express';
 import { prisma } from '../db';
-import { isNonNegativeNumber, isPositiveNumber, isValidNonFutureDate, isValidPHContact, isValidEmail } from '../validation';
+import { isNonNegativeNumber, isPositiveNumber, isValidNonFutureDate, isValidOptionalPHContact, isValidEmail } from '../validation';
 import { receiptEmail, sendSystemEmail } from '../services/email';
 import { formatInvoiceNumber, friendlyId } from '../friendlyId';
 import { validateInventoryLedger } from '../inventoryLedger';
@@ -166,7 +166,7 @@ router.put('/:invoiceId', async (req: Request, res: Response) => {
     if (!isPositiveNumber(price) || !isNonNegativeNumber(payment) || payment > price) {
       return res.status(400).json({ error: 'Payment must be zero or greater and no greater than the total price.' });
     }
-    if (req.body.contactNum !== undefined && !isValidPHContact(req.body.contactNum)) return res.status(400).json({ error: 'Enter a valid Philippine contact number (11 digits starting with 09).' });
+    if (!isValidOptionalPHContact(req.body.contactNum)) return res.status(400).json({ error: 'Enter a valid Philippine contact number (11 digits starting with 09).' });
     if (req.body.email !== undefined && req.body.email !== null && req.body.email !== '' && !isValidEmail(req.body.email)) return res.status(400).json({ error: 'Enter a valid email address.' });
     if (date !== undefined && !isValidNonFutureDate(date)) return res.status(400).json({ error: 'Sale date must be a valid date no later than today.' });
     if (!serviceTypes.includes(req.body.serviceType)) return res.status(400).json({ error: 'Choose a valid service type.' });
@@ -191,7 +191,7 @@ router.put('/:invoiceId', async (req: Request, res: Response) => {
           price,
           ...(date ? { salesDate: new Date(`${date}T00:00:00`) } : {}),
           client: { update: {
-            ...(typeof req.body.contactNum === 'string' ? { contactNum: req.body.contactNum.trim() } : {}),
+            ...(req.body.contactNum !== undefined ? { contactNum: req.body.contactNum || null } : {}),
             ...(req.body.email !== undefined ? { email: typeof req.body.email === 'string' ? req.body.email.trim() || null : null } : {}),
           } },
         },
